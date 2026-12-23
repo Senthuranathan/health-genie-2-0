@@ -1,0 +1,59 @@
+name: Infermedica trial connection
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Test documented API with a fictional case
+        env:
+          INFERMEDICA_APP_ID: ${{ secrets.INFERMEDICA_APP_ID }}
+          INFERMEDICA_APP_KEY: ${{ secrets.INFERMEDICA_APP_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          import { randomUUID } from 'node:crypto';
+          const id = process.env.INFERMEDICA_APP_ID;
+          const key = process.env.INFERMEDICA_APP_KEY;
+          if (!id || !key) {
+            console.error('The two repository secrets must be configured.');
+            process.exit(1);
+          }
+          const headers = {
+            'App-Id': id, 'App-Key': key, 'Interview-Id': randomUUID(),
+            'Dev-Mode': 'true', 'Content-Type': 'application/json',
+            'Accept': 'application/json'
+          };
+          // Fixed synthetic example: never read patient records, text, or files.
+          const fictionalCase = {
+            sex: 'male', age: {value: 30},
+            evidence: [
+              {id: 's_1193', choice_id: 'present', source: 'initial'},
+              {id: 's_488', choice_id: 'present'},
+              {id: 's_418', choice_id: 'present'}
+            ]
+          };
+          async function verify(path, payload, check) {
+            const response = await fetch('https://api.infermedica.com/v3/' + path, {
+              method: payload ? 'POST' : 'GET',
+              headers, body: payload ? JSON.stringify(payload) : undefined,
+              redirect: 'error', signal: AbortSignal.timeout(15000)
+            });
+            if (!response.ok) throw Error(path + ': HTTP ' + response.status);
+            const result = await response.json();
+            if (!check(result)) throw Error(path + ': unexpected response format');
+            console.log(path + ': authenticated response received');
+          }
+          try {
+            await verify('info', null, r => Number.isInteger(r.conditions_count));
+            await verify('diagnosis', fictionalCase, r => Array.isArray(r.conditions));
+            await verify('triage', fictionalCase, r => typeof r.triage_level === 'string');
+            console.log('PASS: trial endpoints responded. This is connectivity testing, not clinical validation.');
+          } catch (error) {
+            const message = String(error.message);
+            console.error(/^(info|diagnosis|triage): (HTTP \d{3}|unexpected response format)$/.test(message)
+              ? message : 'Connection failed or response was invalid.');
+            process.exitCode = 1;
+          }
+          JS
