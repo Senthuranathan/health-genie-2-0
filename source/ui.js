@@ -3,7 +3,9 @@ const $=id=>document.getElementById(id);
 let notes=[],reports=[],metrics=[],historyRows=[],profile=null,signedIn=false,busy=false,loaded=false,droppedReport=null,metricKind='pressure',historyKind='All';
 const safe=(v='')=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const date=s=>new Intl.DateTimeFormat('en',{dateStyle:'medium',timeStyle:'short'}).format(new Date(s));
-const parse=x=>{try{return JSON.parse(x||'[]')}catch{return []}};
+const parse=x=>{if(Array.isArray(x))return x;try{return JSON.parse(x||'[]')}catch{return []}};
+const timing=x=>parse(x.durations).join('; ')||x.duration||'Not captured';
+const tagText=x=>parse(x).join(', ')||'None identified';
 function status(msg,error=false){const o=$('global');o.textContent=msg;o.hidden=false;o.classList.toggle('error',error);}
 async function api(path,options){
  const resp=await fetch(path,options),out=await resp.json().catch(()=>({error:'The server did not return a result.'}));
@@ -14,7 +16,7 @@ function working(value){
  busy=value;
  $('save-note').disabled=busy||!signedIn;
  $('upload').disabled=busy||!signedIn;
- for(const id of ['metric-open','history-open','profile-save','export-workspace'])$(id).disabled=busy||!signedIn;
+ for(const id of ['metric-open','history-open','profile-save','export-workspace','run-trial','trial-case','start-interview','interview-next','evaluate-symptoms'])$(id).disabled=busy||!signedIn;
 }
 const hasNonLatinLetters=text=>/\p{L}/u.test(String(text??'').replace(/\p{Script=Latin}/gu,''));
 const noteDisplay=x=>hasNonLatinLetters(x?.input)?'Original note is not shown in the English-only view.':x?.input;
@@ -25,7 +27,7 @@ function match(latest){
  return englishNotes().filter(row=>row.id!==latest.id).map(row=>({row,common:parse(row.mentions).filter(x=>wanted.includes(x))})).filter(x=>x.common.length);
 }
 function replay(){
- $('notes').innerHTML=notes.length?notes.map(x=>'<article class="record"><div class="line"><strong>'+safe(date(x.stamp))+'</strong><button type="button" class="del" data-delete="notes/'+safe(x.id)+'">Delete note</button></div><p>'+safe(noteDisplay(x))+'</p>'+(x.duration&&!hasNonLatinLetters(x.input)?'<small>Duration mentioned: '+safe(x.duration)+'</small>':'')+'</article>').join(''):'<p class="empty">No notes yet. Add one above.</p>';
+ $('notes').innerHTML=notes.length?notes.map(x=>'<article class="record"><div class="line"><strong>'+safe(date(x.stamp))+'</strong><button type="button" class="del" data-delete="notes/'+safe(x.id)+'">Delete note</button></div><p>'+safe(noteDisplay(x))+'</p>'+((x.duration||parse(x.durations).length)&&!hasNonLatinLetters(x.input)?'<small>Time wording: '+safe(timing(x))+'</small>':'')+'</article>').join(''):'<p class="empty">No notes yet. Add one above.</p>';
  $('report-list').innerHTML=reports.length?reports.map(x=>{
   const extracted=parse(x.extracted);
   return '<article class="record"><div class="line"><strong>'+safe(x.name)+'</strong><button type="button" class="del" data-delete="reports/'+safe(x.id)+'">Delete report</button></div><small>'+safe(date(x.stamp))+' · '+Math.max(1,Math.ceil(Number(x.size)/1024))+' KB</small><a href="/api/reports/'+safe(x.id)+'">Download original</a>'+(extracted.length?'<p><strong>Extracted rows, not interpreted</strong></p><ul>'+extracted.map(m=>'<li>'+safe(m.label)+': '+safe(m.value)+' '+safe(m.unit)+'</li>').join('')+'</ul>':'<p class="cue">Stored as a document. No values were interpreted.</p>')+'</article>';
@@ -34,7 +36,7 @@ function replay(){
  $('download-summary').disabled=!latest;
  if(!latest){$('summary').innerHTML='<p class="empty">Save an English note to see its summary.</p>';return;}
  const mentions=parse(latest.mentions),related=match(latest);
- $('summary').innerHTML='<div class="record"><strong>Latest note</strong><small>'+safe(date(latest.stamp))+'</small><p>'+safe(latest.input)+'</p><p><strong>Duration mentioned:</strong> '+safe(latest.duration||'Not captured')+'</p><p><strong>Text mentions:</strong> '+(mentions.length?mentions.map(x=>'<span class="tag">'+safe(x)+'</span>').join(' '):'No terms identified')+'</p></div><p><strong>Earlier notes with overlapping words</strong></p>'+(related.length?'<ul>'+related.slice(0,6).map(x=>'<li>'+safe(date(x.row.stamp))+': '+safe(x.common.join(', '))+'</li>').join('')+'</ul>':'<p class="cue">No overlap found in saved notes. This does not rule out a medical condition.</p>')+'<p class="cue">Review the original wording. This parser does not distinguish a mention from a confirmed symptom.</p>';
+ $('summary').innerHTML='<div class="record"><strong>Latest note</strong><small>'+safe(date(latest.stamp))+'</small><p>'+safe(latest.input)+'</p><p><strong>Time wording (not assigned to specific symptoms):</strong> '+safe(timing(latest))+'</p><p><strong>Unqualified mentions:</strong> '+(mentions.length?mentions.map(x=>'<span class="tag">'+safe(x)+'</span>').join(' '):'No terms identified')+'</p><p><strong>Negated or resolved wording:</strong> '+safe(tagText(latest.negated))+'</p><p><strong>Uncertain or conflicting wording:</strong> '+safe(tagText(latest.uncertain))+'</p></div><p><strong>Earlier notes with overlapping unqualified mentions</strong></p>'+(related.length?'<ul>'+related.slice(0,6).map(x=>'<li>'+safe(date(x.row.stamp))+': '+safe(x.common.join(', '))+'</li>').join('')+'</ul>':'<p class="cue">No overlap found in saved notes. This does not rule out a medical condition.</p>')+'<p class="cue">Review the original note. These lexical labels can be wrong and do not establish whether a symptom is present or absent.</p>';
 }
 async function refresh(){
  try{const d=await api('/api/timeline');notes=d.notes;reports=d.reports;metrics=d.metrics||[];historyRows=d.history||[];profile=d.profile||null;signedIn=true;$('account').textContent='Private workspace';$('sign-in').hidden=true;replay();renderModules();}
@@ -109,7 +111,7 @@ document.addEventListener('click',async ev=>{
 });
 $('download-summary').onclick=()=>{
  const n=englishNotes()[0];if(!n)return;
- const data=['Health Genie 2.0 – fictional demo summary',date(n.stamp),'','Latest self-reported note:',n.input,'Duration mentioned: '+(n.duration||'Not captured'),'Text mentions: '+(parse(n.mentions).join(', ')||'None extracted'),'','Earlier notes with similar words:',...match(n).slice(0,6).map(x=>date(x.row.stamp)+' '+x.common.join(', ')),'','Report filenames (files are not included):',...reports.map(x=>x.name),'','Not a medical assessment or diagnosis.'].join('\n');
+ const data=['Health Genie 2.0 – fictional demo summary',date(n.stamp),'','Latest self-reported note:',n.input,'Time wording (not assigned to specific symptoms): '+timing(n),'Unqualified mentions: '+tagText(n.mentions),'Negated or resolved wording: '+tagText(n.negated),'Uncertain or conflicting wording: '+tagText(n.uncertain),'','Earlier notes with overlapping unqualified mentions:',...match(n).slice(0,6).map(x=>date(x.row.stamp)+' '+x.common.join(', ')),'','Report filenames (files are not included):',...reports.map(x=>x.name),'','Not a medical assessment or diagnosis.'].join('\n');
  const url=URL.createObjectURL(new Blob([data],{type:'text/plain;charset=utf-8'})),a=document.createElement('a');
  a.href=url;a.download='health-genie-summary.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
 };
@@ -225,3 +227,77 @@ $('export-workspace').onclick=()=>{
  const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='health-genie-data-summary.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
 };
 metricControls();renderModules();refresh();
+
+$('trial-case').onchange=()=>{resetInterview();$('trial-result').textContent='Run the test for the selected fictional scenario.';};
+$('run-trial').onclick=async()=>{
+ if(busy||!signedIn)return;
+ resetInterview();
+ const result=$('trial-result'),caseId=$('trial-case').value;
+ result.textContent='Running the selected fictional test…';working(true);
+ try{
+  const d=await api('/api/trial/assessment',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({case:caseId,fictional:true})});
+  if(d?.fictional!==true||d.source!=='Infermedica'||d.case!==caseId||typeof d.scenario!=='string'||!Array.isArray(d.conditions))throw Error('No verified trial response.');
+  result.innerHTML='<div class="record"><strong>Infermedica response · Fictional case only</strong><p>'+safe(d.scenario)+'</p><p>Returned possible conditions:</p>'+(d.conditions.length?'<ol>'+d.conditions.map(x=>'<li>'+safe(x)+'</li>').join('')+'</ol>':'<p>No condition names returned.</p>')+'<p>Provider triage category: <strong>'+safe(d.triage.replaceAll('_',' '))+'</strong></p><p class="cue">This preliminary result is for the selected fictional scenario only, without a full interview. Do not use it to make a healthcare decision.</p></div>';
+ }catch(e){result.textContent=e.message;}finally{working(false);}
+};
+
+let interviewState=null,expectedCase=null;
+function resetInterview(){interviewState=null;$('interview-panel').hidden=true;$('interview-question').replaceChildren();$('interview-status').textContent='';}
+function renderInterview(d){
+ if(d?.fictional!==true||d.source!=='Infermedica'||d.case!==expectedCase||!Array.isArray(d.conditions)||typeof d.triage!=='string')throw Error('No verified interview response.');
+ interviewState=d;
+ $('trial-result').innerHTML='<div class="record"><strong>Infermedica response · Fictional interview only</strong><p>'+safe(d.scenario)+'</p><p>Follow-up answers: '+safe(d.answered)+'</p><p>Returned possible conditions:</p>'+(d.conditions.length?'<ol>'+d.conditions.map(x=>'<li>'+safe(x)+'</li>').join('')+'</ol>':'<p>No condition names returned.</p>')+'<p>Provider triage category: <strong>'+safe(d.triage.replaceAll('_',' '))+'</strong></p><p class="cue">For the fictional character only. This is not a medical decision.</p></div>';
+ if(['emergency_ambulance','emergency'].includes(d.triage)){$('trial-result').insertAdjacentHTML('afterbegin','<div class="fiction-alert" role="status"><strong>Emergency category returned for this fictional scenario</strong><p>For a real medical emergency, do not use this demo. Contact local emergency services immediately.</p></div>');}
+ const q=d.question,panel=$('interview-panel'),root=$('interview-question'),next=$('interview-next');root.replaceChildren();panel.hidden=false;
+ if(!q){next.hidden=true;$('interview-status').textContent=d.stop==='provider_complete'?'Provider stop recommendation reached.':d.stop==='demo_limit'?'Five follow-ups completed. This demo limit is not a completed clinical assessment.':'No supported follow-up question returned. The interview may be incomplete.';return;}
+ next.hidden=false;$('interview-status').textContent='Choose an answer for the fictional character.';
+ const field=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent=q.text;field.append(legend);
+ if(q.type==='group_multiple'){
+  q.items.forEach((item,i)=>{const label=document.createElement('label');label.textContent=item.name;const select=document.createElement('select');select.dataset.answerItem=i;const blank=new Option('Choose an answer','');select.append(blank);item.choices.forEach(c=>select.append(new Option(c.label,c.id)));label.append(select);field.append(label);});
+ }else{
+  const choices=q.type==='single'?q.items[0].choices.map(c=>({item:0,choice:c.id,label:c.label})):q.items.map((item,i)=>({item:i,choice:'present',label:item.name}));
+  choices.forEach(c=>{const label=document.createElement('label');label.className='check';const radio=document.createElement('input');radio.type='radio';radio.name='fiction-choice';radio.value=c.item+':'+c.choice;label.append(radio,document.createTextNode(' '+c.label));field.append(label);});
+ }
+ root.append(field);
+}
+async function requestInterview(payload){
+ working(true);$('interview-status').textContent='Waiting for Infermedica…';try{
+ const d=await api('/api/trial/interview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});renderInterview(d);
+ }catch(e){$('interview-panel').hidden=false;$('interview-status').textContent=e.message;if(!interviewState)$('interview-next').hidden=true;}
+ finally{working(false);}
+}
+$('start-interview').onclick=()=>{if(!signedIn||busy)return;resetInterview();expectedCase=$('trial-case').value;$('trial-result').textContent='Starting a fictional interview…';$('interview-panel').hidden=false;$('interview-next').hidden=true;requestInterview({case:$('trial-case').value,fictional:true});};
+$('interview-next').onclick=()=>{
+ if(!signedIn||busy||!interviewState?.token)return;
+ const q=interviewState.question;let answers;
+ if(q.type==='group_multiple'){answers=[...$('interview-question').querySelectorAll('select')].map(x=>({item:Number(x.dataset.answerItem),choice:x.value}));}
+ else{const selected=$('interview-question').querySelector('input:checked');answers=selected?[{item:Number(selected.value.split(':')[0]),choice:selected.value.split(':')[1]}]:[];}
+ if(answers.length!==(q.type==='group_multiple'?q.items.length:1)||answers.some(a=>!a.choice)){$('interview-status').textContent='Select an answer for every requested item.';return;}
+ requestInterview({token:interviewState.token,answers,fictional:true});
+};
+
+function clearDynamicReview(){$('dynamic-review').innerHTML='<p class="empty">Evaluate the fictional description to review recognized symptoms.</p>';}
+for(const id of ['input','fiction-age','fiction-sex','note-fiction'])$(id).addEventListener('input',clearDynamicReview);
+$('evaluate-symptoms').onclick=async()=>{
+ if(busy||!signedIn)return;
+ const root=$('dynamic-review'),text=$('input').value.trim(),age=Number($('fiction-age').value),sex=$('fiction-sex').value;
+ if(!$('note-fiction').checked||!text||!Number.isInteger(age)||age<18||age>99||!['male','female'].includes(sex)){root.textContent='Enter a fictional English symptom description, fictional adult age and sex, and check the fictional-data box.';return;}
+ resetInterview();$('trial-result').textContent='Review the extracted symptoms before requesting possible conditions.';
+ working(true);root.textContent='Extracting structured symptoms…';
+ try{
+  const d=await api('/api/trial/symptom-review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,fictional:true})});
+  root.replaceChildren();const heading=document.createElement('h3');heading.textContent='Review recognized symptom features';root.append(heading);
+  if(d.safetyNotice){const warning=document.createElement('div');warning.className='fiction-alert';warning.setAttribute('role','alert');warning.innerHTML='<strong>Emergency warning signs mentioned in this fictional text</strong><p>If a real person has sudden or severe chest pain, chest pain with breathlessness or dizziness, or severe breathing difficulty, seek emergency medical help immediately. Do not wait for this unvalidated demo or rely on its provider category.</p><a href="https://www.nhs.uk/symptoms/chest-pain/" target="_blank" rel="noopener">Emergency guidance (NHS)</a>';root.append(warning);}
+  const details=document.createElement('p');details.className='fine';details.textContent='Time wording: '+(d.durations.join(', ')||'Not captured')+' (not assigned to individual symptoms). Uncertain: '+(d.uncertain.join(', ')||'None identified')+'. Negated/resolved: '+(d.negated.join(', ')||'None identified')+'.';root.append(details);
+  if(!d.mentions.length){root.append(document.createTextNode('No supported positive symptom was recognized. Rephrase the fictional description in English.'));return;}
+  const cards=document.createElement('div');cards.className='feature-cards';d.mentions.forEach(name=>{const label=document.createElement('label');label.className='feature-card';const check=document.createElement('input');check.type='checkbox';check.value=name;check.checked=false;label.append(check,document.createTextNode(' '+name));cards.append(label);});root.append(cards);
+  const hint=document.createElement('p');hint.className='fine';hint.textContent='Select only the confirmed features of your fictional character. Unsupported or uncertain words are not sent. Only selected symptom codes and fictional age/sex will go to Infermedica.';root.append(hint);
+  const confirm=document.createElement('button');confirm.type='button';confirm.className='primary';confirm.textContent='Confirm & Evaluate Fictional Symptoms';root.append(confirm);
+  confirm.onclick=()=>{
+   if(busy||!signedIn||!$('note-fiction').checked)return;
+   if($('input').value.trim()!==text||Number($('fiction-age').value)!==age||$('fiction-sex').value!==sex){clearDynamicReview();return;}
+   const symptoms=[...cards.querySelectorAll('input:checked')].map(e=>e.value);if(!symptoms.length){hint.textContent='Select at least one confirmed fictional symptom.';return;}
+   expectedCase='custom-fictional';resetInterview();$('trial-result').textContent='Requesting possible conditions from Infermedica…';$('interview-panel').hidden=false;$('interview-next').hidden=true;requestInterview({case:'custom-fictional',fictional:true,age,sex,symptoms});
+  };
+ }catch(e){root.textContent=e.message;}finally{working(false);}
+};

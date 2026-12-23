@@ -1,5 +1,5 @@
 # Health Genie 2.0
-A personal healthcare application prototype for organizing your own health information. The UI has one symptom-note input in English, history matching, a report library and a clinician-summary download.
+A private, account-backed personal healthcare application prototype. The UI has one symptom-note input in English, history matching, a report library and a clinician-summary download.
 
 ## What runs now
 - Six English-only screens reference the owner’s previous model: Dashboard, Symptom Checker, Reports, Metrics, Medical History, and Privacy & Profile. No preloaded examples or AI availability badge.
@@ -8,7 +8,7 @@ A personal healthcare application prototype for organizing your own health infor
 - Cloudflare Worker with R2 object storage for journal notes and uploaded reports.
 - Record, list, download, and delete supported reports. TXT and CSV extract simple unit/value rows. Text PDFs extract selected rows in the browser with the bundled PDF.js worker (first three pages only), using the same upload route as a selected fictional file. Scanned PDFs and images are stored without OCR or interpretation.
 - English text mentions and duration extraction, plus keyword overlap with past notes. This is deterministic parsing, not an AI diagnosis.
-- No external AI API receives entries. Demo users must use fictional notes and reports, not real patient files.
+- No external AI API receives journal entries. The developer trial sends only allowlisted fictional cases to Infermedica when server secrets are configured; it does not read notes, profile or reports. Demo users must use fictional notes and reports, not real patient files.
 
 ## Release sequence
 1. Verify private sign-in, cross-account isolation, persistence, original-file download, and user deletion.
@@ -21,5 +21,11 @@ Design references were the symptom-entry flow described by Ada and organizing re
 
 Run `python3 scripts/make-demo-pdf.py`, `python3 scripts/embed.py`, `node test.mjs`, `bash scripts/build.sh`, and `node scripts/validate-artifact.mjs`.
 
-## Hosting and secrets
-The source does not include a live site ID, credentials, or user records. Register your own ChatGPT Site and set its project ID in the hosting manifest before deploying. Use fictional data only. An external medical API is not configured. Keep API keys out of commits and frontend code; configure them as server-side deployment secrets only after selecting and verifying the integration.
+## Infermedica developer trial
+Use hosting secrets INFERMEDICA_APP_ID and INFERMEDICA_APP_KEY. Never commit values. A private authenticated trial button sends a selected, allowlisted fictional case with Dev-Mode enabled. No user-submitted symptoms or records are sent, and the trial is not clinical validation. The scenario list uses provider symptom IDs from https://developer.infermedica.com/documentation/overview/medical-content/available-symptoms/.
+
+The fictional interview mode presents provider-generated follow-up questions (single or grouped), accepts only the offered answer choices, and repeats the assessment with accumulated fictional evidence and the same provider interview ID. It stops when the provider recommends ending, no supported question remains, or the five-answer demo cap is reached. A short-lived, account-scoped session is overwritten on restart and deleted on completion; daily limits also apply. The UI explicitly distinguishes this trial from a clinical assessment. Reference: https://developer.infermedica.com/documentation/engine-api/build-your-solution/diagnosis/
+
+Custom fictional assessment: enter non-identifying adult fictional symptoms in English, review locally extracted supported features and explicitly select the fictional observations. Only allowlisted provider codes and fictional age/sex (not raw text or journals) are sent to Infermedica. Time wording is displayed without inferring symptom-specific duration. Emergency provider categories are visibly marked for fictional testing, not clinical decisions. Supported concept mapping: https://developer.infermedica.com/documentation/overview/medical-content/available-symptoms/
+
+For fictional chest pain with shortness of breath, dizziness, or explicit sudden/severe pain, the review shows a general emergency safety notice independently of the API result. This is a limited text cue, not a validated triage system. Reference: https://www.nhs.uk/symptoms/chest-pain/.
