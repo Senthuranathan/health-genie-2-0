@@ -4,3 +4,8 @@ site.tar.gz
 .env
 .env.*
 !.env.example
+
+.hg-data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

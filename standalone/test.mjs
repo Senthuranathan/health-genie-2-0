@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {openDatabase} from './storage.mjs';
+import {createApplication,issueInvite,startServer} from './server.mjs';
+const dir=mkdtempSync(join(tmpdir(),'hg-fictional-auth-')),dbPath=join(dir,'test.sqlite');
+let db=openDatabase(dbPath),server;
+let now=Date.now();
+const origin='http://127.0.0.1:19251';
+let app=createApplication({db,origin,now:()=>now});
+const http=async(path,{method='GET',cookie='',body,extra={},site=origin}={})=>{
+ const headers={connection:'close',...extra,...(cookie?{cookie}:{}),...(method!=='GET'?{origin:site}:{}),...(body&&typeof body==='object'&&!ArrayBuffer.isView(body)?{'content-type':'application/json'}:{})};
+ return fetch(origin+path,{method,headers,body:body&&typeof body==='object'&&!ArrayBuffer.isView(body)?JSON.stringify(body):body,redirect:'manual'});
+};
+const post=(path,body,cookie='',extra={})=>http(path,{method:'POST',body,cookie,extra});
+const loginCookie=r=>r.headers.get('set-cookie').split(';')[0];
+const pass='Test-only-Phrase-2026!';
+try{
+ const one='fictional-one@example.test',two='fictional-two@example.test',inviteOne=issueInvite(db,one,now),inviteTwo=issueInvite(db,two,now);
+ server=startServer({app,port:19251,origin});await new Promise(r=>server.once('listening',r));
+ const loginPage=await http('/');assert.equal(loginPage.status,200);assert.match(await loginPage.text(),/Welcome Back/);
+ assert.equal((await http('/api/timeline',{extra:{'oai-authenticated-user-id':'forged'}})).status,401);
+ assert.equal((await post('/auth/signup',{email:one,password:pass,invite:inviteTwo})).status,403);
+ assert.equal((await http('/auth/signup',{method:'POST',body:{email:one,password:pass,invite:inviteOne},site:'https://untrusted.example'})).status,403);
+ let r=await post('/auth/signup',{email:one,password:pass,invite:inviteOne});assert.equal(r.status,201);assert.match(r.headers.get('set-cookie'),/HttpOnly; SameSite=Strict/);const c1=loginCookie(r);assert.equal((await post('/auth/signup',{email:one,password:pass,invite:inviteOne})).status,403);
+ r=await post('/auth/signup',{email:two,password:pass,invite:inviteTwo});assert.equal(r.status,201);const c2=loginCookie(r);assert.notEqual(c1,c2);
+ const m1=await (await http('/auth/me',{cookie:c1})).json(),m2=await (await http('/auth/me',{cookie:c2})).json();assert.notEqual(m1.id,m2.id);
+ const rows=db.prepare('SELECT salt,password_hash FROM member').all();assert.equal(rows.length,2);assert.notEqual(rows[0].salt,rows[1].salt);assert.notEqual(rows[0].password_hash,rows[1].password_hash);assert.ok(!JSON.stringify(rows).includes(pass));
+ const appPage=await (await http('/',{cookie:c1})).text();assert.match(appPage,/Symptom Checker/);assert.match(appPage,/action="\/auth\/logout"/);assert.doesNotMatch(appPage,/signout-with-chatgpt/);
+ r=await post('/api/notes',{input:'Fever for two days (fictional)',fictional:true},c1);assert.equal(r.status,201);
+ r=await http('/api/reports',{method:'POST',cookie:c1,body:'Glucose,92,mg/dL',extra:{'content-type':'text/csv','x-fictional-demo':'yes','x-report-name':'fictional.csv'}});assert.equal(r.status,201);const report=await r.json();
+ assert.equal((await (await http('/api/timeline',{cookie:c1})).json()).notes.length,1);
+ assert.deepEqual((await (await http('/api/timeline',{cookie:c2,extra:{'oai-authenticated-user-id':m1.id}})).json()).notes,[]);
+ assert.equal((await http('/api/reports/'+report.id,{cookie:c2})).status,404);
+ assert.equal(await (await http('/api/reports/'+report.id,{cookie:c1})).text(),'Glucose,92,mg/dL');
+ assert.equal((await http('/auth/logout',{method:'GET',cookie:c1})).status,405);
+ assert.equal((await http('/auth/logout',{method:'POST',cookie:c1,site:'https://untrusted.example'})).status,403);
+ assert.equal((await http('/auth/logout',{method:'POST',cookie:c1})).status,303);assert.equal((await http('/api/timeline',{cookie:c1})).status,401);
+ assert.equal((await post('/auth/login',{email:one,password:'Incorrect-Password-2026!'})).status,401);
+ r=await post('/auth/login',{email:one,password:pass});assert.equal(r.status,200);const c3=loginCookie(r);assert.notEqual(c3,c1);
+ await new Promise(r=>server.close(r));server=null;db.close();db=openDatabase(dbPath);
+ app=createApplication({db,origin,now:()=>now});server=startServer({app,port:19251,origin});await new Promise(r=>server.once('listening',r));
+ assert.equal((await (await http('/api/timeline',{cookie:c3})).json()).notes.length,1);
+ now+=9*60*60*1000;assert.equal((await http('/api/timeline',{cookie:c3})).status,401);
+ // HTTPS cookie flags, independent test app (no network or production data).
+ const httpsOrigin='https://staging.example.test';const httpsApp=createApplication({db,origin:httpsOrigin,now:()=>now});
+ const secureLogin=await httpsApp(new Request(httpsOrigin+'/auth/login',{method:'POST',headers:{origin:httpsOrigin,'content-type':'application/json'},body:JSON.stringify({email:one,password:pass})}),'test-https');
+ assert.equal(secureLogin.status,200);assert.match(secureLogin.headers.get('set-cookie'),/^__Host-hg_session=.*; Path=\/; HttpOnly; SameSite=Strict; Max-Age=28800; Secure$/);
+ console.log('Passed: signup, invite binding and reuse, salted password hashes, login, logout, session rotation and expiration, HTTPS cookie flags, CSRF, identity spoof rejection, report and note isolation, and database persistence after restart.');
+}finally{if(server)await new Promise(r=>server.close(r));db.close();rmSync(dir,{recursive:true,force:true});}

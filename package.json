@@ -4,6 +4,10 @@
   "type": "module",
   "scripts": {
     "build": "bash scripts/build.sh",
-    "validate": "node scripts/validate-artifact.mjs"
+    "validate": "node scripts/validate-artifact.mjs",
+    "start": "node standalone/server.mjs",
+    "invite": "node standalone/server.mjs invite",
+    "test": "node test.mjs && node standalone/test.mjs",
+    "test:auth": "node standalone/test.mjs"
   }
 }
